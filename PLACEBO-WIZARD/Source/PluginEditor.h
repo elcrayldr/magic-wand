@@ -79,6 +79,7 @@ private:
     int activeFaderIndex = -1;
     float beamAlpha = 0.0f;
     juce::Point<float> lastBeamTarget { 0.0f, 0.0f };
+    juce::Point<float> lastSpellTarget { 0.0f, 0.0f };
 
     // Timed spell animations (remaining seconds, > 0 when active)
     float repairMixAnimSec = 0.0f;

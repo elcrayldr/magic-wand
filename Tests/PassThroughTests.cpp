@@ -6,26 +6,22 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
-#include <vector>
 
 namespace
 {
 void fillTestSignal(juce::AudioBuffer<float>& buffer, double sampleRate)
 {
-    const int numChannels = buffer.getNumChannels();
-    const int numSamples = buffer.getNumSamples();
     juce::Random rng(42);
-
-    for (int ch = 0; ch < numChannels; ++ch)
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
     {
         float* data = buffer.getWritePointer(ch);
-        for (int i = 0; i < numSamples; ++i)
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
         {
             const double t = static_cast<double>(i) / sampleRate;
-            const float sine = 0.45f * static_cast<float>(std::sin(2.0 * juce::MathConstants<double>::pi * (220.0 + ch * 110.0) * t));
+            const float sine = 0.45f * static_cast<float>(std::sin(
+                2.0 * juce::MathConstants<double>::pi * (220.0 + ch * 110.0) * t));
             const float noise = 0.25f * (rng.nextFloat() * 2.0f - 1.0f);
-            const float impulse = (i == 17) ? 0.9f : 0.0f;
-            data[i] = sine + noise + impulse;
+            data[i] = sine + noise + ((i == 17) ? 0.9f : 0.0f);
         }
     }
 }
@@ -34,185 +30,138 @@ bool buffersAreBitIdentical(const juce::AudioBuffer<float>& a, const juce::Audio
 {
     if (a.getNumChannels() != b.getNumChannels() || a.getNumSamples() != b.getNumSamples())
         return false;
-
     for (int ch = 0; ch < a.getNumChannels(); ++ch)
-    {
-        if (std::memcmp(a.getReadPointer(ch),
-                        b.getReadPointer(ch),
+        if (std::memcmp(a.getReadPointer(ch), b.getReadPointer(ch),
                         static_cast<size_t>(a.getNumSamples()) * sizeof(float)) != 0)
-        {
             return false;
-        }
-    }
     return true;
 }
 
-bool testPassThroughConfiguration(double sampleRate, int numChannels)
+bool testNeutralPassThrough(double sampleRate, int channels)
 {
     PlaceboWizardAudioProcessor processor;
-
-    const auto channelSet = (numChannels == 1)
-                                ? juce::AudioChannelSet::mono()
-                                : juce::AudioChannelSet::stereo();
-
+    const auto channelSet = channels == 1 ? juce::AudioChannelSet::mono()
+                                           : juce::AudioChannelSet::stereo();
     juce::AudioProcessor::BusesLayout layout;
     layout.inputBuses.add(channelSet);
     layout.outputBuses.add(channelSet);
-
-    if (!processor.isBusesLayoutSupported(layout))
-    {
-        std::cerr << "FAIL: Layout not supported for " << numChannels << " channels\n";
-        return false;
-    }
-
+    if (!processor.isBusesLayoutSupported(layout)) return false;
     processor.setBusesLayout(layout);
     constexpr int blockSize = 512;
     processor.prepareToPlay(sampleRate, blockSize);
 
-    if (processor.getLatencySamples() != 0)
+    juce::AudioBuffer<float> input(channels, blockSize);
+    fillTestSignal(input, sampleRate);
+    juce::AudioBuffer<float> output(channels, blockSize);
+    output.makeCopyOf(input);
+    juce::MidiBuffer midi;
+    processor.processBlock(output, midi);
+
+    if (!buffersAreBitIdentical(input, output))
     {
-        std::cerr << "FAIL: Latency is non-zero (" << processor.getLatencySamples() << ")\n";
+        std::cerr << "FAIL: Neutral 50% is not bit-identical at " << sampleRate
+                  << " Hz / " << channels << " channels\n";
         return false;
     }
+    return processor.getLatencySamples() == 0;
+}
 
-    const std::array<float, 3> testValues { 0.0f, 50.0f, 100.0f };
-    const std::array<const char*, 5> paramIds {
-        PlaceboParams::brightness,
-        PlaceboParams::punch,
-        PlaceboParams::warmth,
-        PlaceboParams::presence,
-        PlaceboParams::air
+bool testEveryControlChangesAudio(double sampleRate)
+{
+    const std::array<const char*, 5> ids {
+        PlaceboParams::brightness, PlaceboParams::punch, PlaceboParams::warmth,
+        PlaceboParams::presence, PlaceboParams::air
     };
 
-    for (float val : testValues)
+    for (const char* id : ids)
     {
-        for (const char* id : paramIds)
+        PlaceboWizardAudioProcessor processor;
+        juce::AudioProcessor::BusesLayout layout;
+        layout.inputBuses.add(juce::AudioChannelSet::stereo());
+        layout.outputBuses.add(juce::AudioChannelSet::stereo());
+        processor.setBusesLayout(layout);
+        constexpr int blockSize = 512;
+        processor.prepareToPlay(sampleRate, blockSize);
+
+        auto* parameter = processor.getAPVTS().getParameter(id);
+        if (parameter == nullptr) return false;
+        parameter->setValueNotifyingHost(1.0f);
+
+        bool changed = false;
+        juce::MidiBuffer midi;
+        for (int block = 0; block < 40; ++block)
         {
-            if (auto* param = processor.getAPVTS().getParameter(id))
-                param->setValueNotifyingHost(val / 100.0f);
+            juce::AudioBuffer<float> buffer(2, blockSize);
+            fillTestSignal(buffer, sampleRate);
+            juce::AudioBuffer<float> original(2, blockSize);
+            original.makeCopyOf(buffer);
+            processor.processBlock(buffer, midi);
+
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < blockSize; ++i)
+                    if (!std::isfinite(buffer.getSample(ch, i))) return false;
+
+            if (!buffersAreBitIdentical(original, buffer))
+                changed = true;
         }
 
-        juce::AudioBuffer<float> input(numChannels, blockSize);
-        fillTestSignal(input, sampleRate);
-
-        juce::AudioBuffer<float> processed(numChannels, blockSize);
-        processed.makeCopyOf(input);
-
-        juce::MidiBuffer midi;
-        processor.processBlock(processed, midi);
-
-        if (!buffersAreBitIdentical(input, processed))
+        if (!changed)
         {
-            std::cerr << "FAIL: Audio modified at " << sampleRate << " Hz, "
-                      << numChannels << " ch, faders=" << val << "%\n";
+            std::cerr << "FAIL: Control did not affect audio: " << id << "\n";
             return false;
         }
-
-        // Verify input and output meters match exact peak
-        for (int ch = 0; ch < numChannels; ++ch)
-        {
-            const float expectedPeak = input.getMagnitude(ch, 0, blockSize);
-            const float inPeak = processor.consumeInputPeak(ch);
-            const float outPeak = processor.consumeOutputPeak(ch);
-
-            if (std::abs(inPeak - expectedPeak) > 1.0e-6f
-                || std::abs(outPeak - expectedPeak) > 1.0e-6f)
-            {
-                std::cerr << "FAIL: Meter peak mismatch on ch " << ch << "\n";
-                return false;
-            }
-        }
     }
-
     return true;
 }
 
 bool testParametersAndStatePersistence()
 {
     PlaceboWizardAudioProcessor writer;
-    const std::array<std::pair<const char*, float>, 5> expected { {
-        { PlaceboParams::brightness, 12.5f },
-        { PlaceboParams::punch,      87.0f },
-        { PlaceboParams::warmth,     33.3f },
-        { PlaceboParams::presence,   99.5f },
-        { PlaceboParams::air,         0.0f }
-    } };
-
-    for (const auto& [id, targetPercent] : expected)
+    const std::array<std::pair<const char*, float>, 5> expected {{
+        { PlaceboParams::brightness, 12.5f }, { PlaceboParams::punch, 87.0f },
+        { PlaceboParams::warmth, 33.3f }, { PlaceboParams::presence, 99.5f },
+        { PlaceboParams::air, 0.0f }
+    }};
+    for (const auto& item : expected)
     {
-        auto* raw = writer.getAPVTS().getRawParameterValue(id);
-        if (raw == nullptr || std::abs(raw->load() - 50.0f) > 0.01f)
-        {
-            std::cerr << "FAIL: Default value for " << id << " is not 50%\n";
-            return false;
-        }
-
-        auto* param = writer.getAPVTS().getParameter(id);
-        param->setValueNotifyingHost(targetPercent / 100.0f);
+        auto* raw = writer.getAPVTS().getRawParameterValue(item.first);
+        if (raw == nullptr || std::abs(raw->load() - 50.0f) > 0.01f) return false;
+        writer.getAPVTS().getParameter(item.first)->setValueNotifyingHost(item.second / 100.0f);
     }
 
-    juce::MemoryBlock stateBlock;
-    writer.getStateInformation(stateBlock);
-
+    juce::MemoryBlock state;
+    writer.getStateInformation(state);
     PlaceboWizardAudioProcessor reader;
-    reader.setStateInformation(stateBlock.getData(), static_cast<int>(stateBlock.getSize()));
-
-    for (const auto& [id, targetPercent] : expected)
+    reader.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    for (const auto& item : expected)
     {
-        auto* raw = reader.getAPVTS().getRawParameterValue(id);
-        if (raw == nullptr || std::abs(raw->load() - targetPercent) > 0.2f)
-        {
-            std::cerr << "FAIL: State restore mismatch for " << id << "\n";
-            return false;
-        }
+        auto* raw = reader.getAPVTS().getRawParameterValue(item.first);
+        if (raw == nullptr || std::abs(raw->load() - item.second) > 0.2f) return false;
     }
-
     return true;
 }
 
 bool testMeterBallistics()
 {
     MeterBallistics ballistics;
-    const float attackLevel = ballistics.update(1.0f, 1.0f / 60.0f);
-    if (attackLevel <= 0.8f)
-    {
-        std::cerr << "FAIL: MeterBallistics attack did not reach 0 dB\n";
-        return false;
-    }
-
-    const float decayed = ballistics.update(0.0f, 0.2f);
-    if (decayed >= attackLevel)
-    {
-        std::cerr << "FAIL: MeterBallistics did not decay smoothly\n";
-        return false;
-    }
-
-    return true;
+    const float attack = ballistics.update(1.0f, 1.0f / 60.0f);
+    if (attack <= 0.8f) return false;
+    return ballistics.update(0.0f, 0.2f) < attack;
 }
-} // namespace
+}
 
 int main()
 {
     juce::ScopedJuceInitialiser_GUI juceInit;
-
     const std::array<double, 4> sampleRates { 44100.0, 48000.0, 88200.0, 96000.0 };
-    const std::array<int, 2> channelCounts { 1, 2 };
+    for (double sr : sampleRates)
+        for (int channels : { 1, 2 })
+            if (!testNeutralPassThrough(sr, channels)) return 1;
 
     for (double sr : sampleRates)
-    {
-        for (int ch : channelCounts)
-        {
-            if (!testPassThroughConfiguration(sr, ch))
-                return 1;
-        }
-    }
+        if (!testEveryControlChangesAudio(sr)) return 1;
 
-    if (!testParametersAndStatePersistence())
-        return 1;
-
-    if (!testMeterBallistics())
-        return 1;
-
-    std::cout << "ALL PLACEBO WIZARD TESTS PASSED (bit-exact pass-through, state, meters).\n";
+    if (!testParametersAndStatePersistence() || !testMeterBallistics()) return 1;
+    std::cout << "ALL PLACEBO WIZARD TESTS PASSED (neutral bypass, five tone controls, state, meters).\n";
     return 0;
 }

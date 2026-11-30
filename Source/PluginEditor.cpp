@@ -17,16 +17,16 @@ PlaceboWizardAudioProcessorEditor::PlaceboWizardAudioProcessorEditor(PlaceboWiza
     setupFader(4, PlaceboParams::air,        "AIR");
 
     setupActionButton(repairMixButton, "REPAIR MIX");
-    repairMixButton.onClick = [this] { triggerRepairMixAnimation(); };
+    repairMixButton.onClick = [this] { triggerRandomFaderPreset(); triggerRepairMixAnimation(); };
 
     setupActionButton(moreProfessionalButton, "MORE PROFESSIONAL");
-    moreProfessionalButton.onClick = [this] { triggerMoreProfessionalAnimation(); };
+    moreProfessionalButton.onClick = [this] { triggerRandomFaderPreset(); triggerMoreProfessionalAnimation(); };
 
     setupActionButton(masterMagicButton, "MASTER MAGIC");
-    masterMagicButton.onClick = [this] { triggerMasterMagicAnimation(); };
+    masterMagicButton.onClick = [this] { triggerRandomFaderPreset(); triggerMasterMagicAnimation(); };
 
     setupActionButton(clientSatisfactionButton, "CLIENT SATISFACTION");
-    clientSatisfactionButton.onClick = [this] { triggerClientSatisfiedAnimation(); };
+    clientSatisfactionButton.onClick = [this] { triggerRandomFaderPreset(); triggerClientSatisfiedAnimation(); };
 
     addAndMakeVisible(inputMeter);
     addAndMakeVisible(outputMeter);
@@ -116,6 +116,30 @@ juce::Point<float> PlaceboWizardAudioProcessorEditor::getFaderThumbPositionInEdi
     return { sliderBounds.getCentreX(), thumbY };
 }
 
+void PlaceboWizardAudioProcessorEditor::triggerRandomFaderPreset()
+{
+    // Every lower action button generates a fresh five-control "preset".
+    // These controls are cosmetic only; the audio callback remains untouched.
+    for (size_t i = 0; i < faders.size(); ++i)
+    {
+        presetStartValues[i] = faders[i].slider.getValue();
+
+        // Keep the random settings in a convincing middle range rather than
+        // pinning controls at their extremes.
+        double nextValue = 18.0 + presetRandom.nextDouble() * 76.0;
+
+        // Avoid a visually static control when a new random preset is selected.
+        if (std::abs(nextValue - presetStartValues[i]) < 12.0)
+            nextValue = (nextValue < 56.0) ? nextValue + 18.0 : nextValue - 18.0;
+
+        presetTargetValues[i] = juce::jlimit(8.0, 96.0, nextValue);
+    }
+
+    presetAnimationElapsedSec = presetAnimationDurationSec;
+    particles.spawnBurst(faderBankArea.getCentre(), 44, 55.0f, 210.0f,
+                         MagicalParticleSystem::Style::GoldSparkle);
+}
+
 void PlaceboWizardAudioProcessorEditor::triggerRepairMixAnimation()
 {
     lastSpellTarget = repairMixButton.getBounds().toFloat().getCentre();
@@ -158,6 +182,24 @@ void PlaceboWizardAudioProcessorEditor::timerCallback()
     const float dt = std::clamp(static_cast<float>(nowMs - lastFrameTimeMs) * 0.001f, 0.001f, 0.05f);
     lastFrameTimeMs = nowMs;
     ambientTimeSec += dt;
+
+    // Animate the five faders into their newly generated random preset.
+    if (presetAnimationElapsedSec > 0.0f)
+    {
+        presetAnimationElapsedSec = std::max(0.0f, presetAnimationElapsedSec - dt);
+        const float progress = 1.0f - (presetAnimationElapsedSec / presetAnimationDurationSec);
+        const float eased = progress * progress * (3.0f - 2.0f * progress);
+
+        for (size_t i = 0; i < faders.size(); ++i)
+        {
+            if (faders[i].isDragging)
+                continue;
+
+            const double value = juce::jmap(static_cast<double>(eased),
+                                            presetStartValues[i], presetTargetValues[i]);
+            faders[i].slider.setValue(value, juce::sendNotificationSync);
+        }
+    }
 
     // 1. Update audio meters with lock-free peak readings from processor
     const int channels = audioProcessor.getActiveChannelCount();

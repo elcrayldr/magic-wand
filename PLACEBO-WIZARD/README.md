@@ -52,7 +52,7 @@ Moving any fader causes the animated wizard to smoothly aim its wand toward that
 
 ### Configure, Build & Test
 ```powershell
-cmake -B build -G "Visual Studio 17 2022" -A x64 -DPLACEBO_WIZARD_BUILD_TESTS=ON
+cmake -S PLACEBO-WIZARD -B build -G "Visual Studio 17 2022" -A x64 -DPLACEBO_WIZARD_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```

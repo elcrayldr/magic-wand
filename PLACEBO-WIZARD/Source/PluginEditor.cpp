@@ -118,6 +118,7 @@ juce::Point<float> PlaceboWizardAudioProcessorEditor::getFaderThumbPositionInEdi
 
 void PlaceboWizardAudioProcessorEditor::triggerRepairMixAnimation()
 {
+    lastSpellTarget = repairMixButton.getBounds().toFloat().getCentre();
     repairMixAnimSec = repairMixDurationSec;
     particles.spawnBurst(wizard.getWandTipPosition(), 26, 45.0f, 160.0f,
                          MagicalParticleSystem::Style::GoldSparkle);
@@ -125,6 +126,7 @@ void PlaceboWizardAudioProcessorEditor::triggerRepairMixAnimation()
 
 void PlaceboWizardAudioProcessorEditor::triggerMoreProfessionalAnimation()
 {
+    lastSpellTarget = moreProfessionalButton.getBounds().toFloat().getCentre();
     moreProAnimSec = moreProDurationSec;
     const auto center = faderBankArea.getCentre();
     particles.spawnBurst(center, 28, 35.0f, 150.0f,
@@ -133,6 +135,7 @@ void PlaceboWizardAudioProcessorEditor::triggerMoreProfessionalAnimation()
 
 void PlaceboWizardAudioProcessorEditor::triggerMasterMagicAnimation()
 {
+    lastSpellTarget = masterMagicButton.getBounds().toFloat().getCentre();
     masterMagicAnimSec = masterMagicDurationSec;
     particles.spawnBurst(wizard.getWandTipPosition(), 36, 55.0f, 220.0f,
                          MagicalParticleSystem::Style::VioletEmber);
@@ -140,6 +143,7 @@ void PlaceboWizardAudioProcessorEditor::triggerMasterMagicAnimation()
 
 void PlaceboWizardAudioProcessorEditor::triggerClientSatisfiedAnimation()
 {
+    lastSpellTarget = clientSatisfactionButton.getBounds().toFloat().getCentre();
     clientSatisfiedAnimSec = clientSatisfiedDurationSec;
     const juce::Point<float> bannerCenter(getWidth() * 0.5f, getHeight() * 0.24f);
     particles.spawnBurst(bannerCenter, 40, 60.0f, 230.0f,
@@ -178,20 +182,34 @@ void PlaceboWizardAudioProcessorEditor::timerCallback()
     masterMagicAnimSec     = std::max(0.0f, masterMagicAnimSec - dt);
     clientSatisfiedAnimSec = std::max(0.0f, clientSatisfiedAnimSec - dt);
 
-    // 4. Wizard aiming & wand raise
+    // 4. Wizard aiming: fader interaction takes priority; spell buttons become targets too.
     const bool faderActive = (activeFaderIndex >= 0 && activeFaderIndex < static_cast<int>(faders.size()));
+    const bool spellActive = repairMixAnimSec > 0.0f || moreProAnimSec > 0.0f
+                          || masterMagicAnimSec > 0.0f || clientSatisfiedAnimSec > 0.0f;
+
     if (faderActive)
-    {
         lastBeamTarget = getFaderThumbPositionInEditor(static_cast<size_t>(activeFaderIndex));
-        wizard.setTarget(lastBeamTarget, true);
-    }
-    else
-    {
-        wizard.setTarget(lastBeamTarget, false);
-    }
+    else if (spellActive)
+        lastBeamTarget = lastSpellTarget;
+
+    wizard.setTarget(lastBeamTarget, faderActive || spellActive);
 
     float spellRaise = 0.0f;
     float spellGlow = 0.15f;
+
+    if (moreProAnimSec > 0.0f)
+    {
+        const float p = 1.0f - (moreProAnimSec / moreProDurationSec);
+        spellRaise = std::max(spellRaise, std::sin(p * juce::MathConstants<float>::pi) * 0.55f);
+        spellGlow = std::max(spellGlow, 0.85f);
+    }
+
+    if (clientSatisfiedAnimSec > 0.0f)
+    {
+        const float p = 1.0f - (clientSatisfiedAnimSec / clientSatisfiedDurationSec);
+        spellRaise = std::max(spellRaise, std::sin(p * juce::MathConstants<float>::pi) * 0.65f);
+        spellGlow = std::max(spellGlow, 0.95f);
+    }
 
     if (repairMixAnimSec > 0.0f)
     {
@@ -221,8 +239,8 @@ void PlaceboWizardAudioProcessorEditor::timerCallback()
     wizard.setGlowIntensity(spellGlow);
     wizard.update(dt);
 
-    // 5. Beam opacity & fader illumination
-    const float targetBeam = faderActive ? 1.0f : 0.0f;
+    // 5. Wand beam follows either the active fader or the button currently casting a spell.
+    const float targetBeam = (faderActive || spellActive) ? 1.0f : 0.0f;
     beamAlpha += (targetBeam - beamAlpha) * (1.0f - std::exp(-12.0f * dt));
 
     if (faderActive)

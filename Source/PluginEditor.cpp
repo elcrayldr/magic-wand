@@ -195,8 +195,8 @@ void PlaceboWizardAudioProcessorEditor::timerCallback()
             if (faders[i].isDragging)
                 continue;
 
-            const double value = juce::jmap(static_cast<double>(eased),
-                                            presetStartValues[i], presetTargetValues[i]);
+            const double value = presetStartValues[i]
+                               + (presetTargetValues[i] - presetStartValues[i]) * static_cast<double>(eased);
             faders[i].slider.setValue(value, juce::sendNotificationSync);
         }
     }

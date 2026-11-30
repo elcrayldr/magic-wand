@@ -43,6 +43,7 @@ private:
     void triggerMoreProfessionalAnimation();
     void triggerMasterMagicAnimation();
     void triggerClientSatisfiedAnimation();
+    void triggerRandomFaderPreset();
 
     void drawEnchantedBackground(juce::Graphics& g) const;
     void drawSpellBeam(juce::Graphics& g, juce::Point<float> from, juce::Point<float> to, float alpha) const;
@@ -77,6 +78,13 @@ private:
     float trailParticleAccumSec = 0.0f;
 
     int activeFaderIndex = -1;
+
+    // Random visual preset movement for the five placebo controls.
+    std::array<double, 5> presetStartValues {};
+    std::array<double, 5> presetTargetValues {};
+    float presetAnimationElapsedSec = 0.0f;
+    static constexpr float presetAnimationDurationSec = 0.72f;
+    juce::Random presetRandom;
     float beamAlpha = 0.0f;
     juce::Point<float> lastBeamTarget { 0.0f, 0.0f };
     juce::Point<float> lastSpellTarget { 0.0f, 0.0f };
